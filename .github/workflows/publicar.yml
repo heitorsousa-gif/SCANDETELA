@@ -1,0 +1,72 @@
+name: Publicar versão
+
+# Cada push na main gera uma versão nova na página de Releases com:
+#  - web.zip: atualização que o app baixa e aplica sozinho;
+#  - scanner-de-livros.apk: instalação completa (primeira vez ou quando
+#    muda a parte Android, ou seja, quando o arquivo native-level sobe).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publicar
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Definir versão
+        run: |
+          N=$(tr -dc '0-9' < native-level)
+          V="1.$N.${{ github.run_number }}"
+          echo "NATIVE_LEVEL=$N" >> "$GITHUB_ENV"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          printf '{"version":"%s","native":%s}\n' "$V" "$N" > www/version.json
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Copiar o app para o projeto Android
+        run: npx cap sync android
+
+      - name: Compilar APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Montar arquivos da versão
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk scanner-de-livros.apk
+          (cd www && zip -r -X -q ../web.zip . -x '.*')
+          unzip -l web.zip | tail -1
+
+      - name: Publicar na página de Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: Scanner de Livros ${{ env.VERSION }}
+          make_latest: true
+          body: |
+            O app instalado se atualiza sozinho: basta abrir.
+            Primeira instalação: baixe scanner-de-livros.apk abaixo pelo celular e instale.
+          files: |
+            scanner-de-livros.apk
+            web.zip
