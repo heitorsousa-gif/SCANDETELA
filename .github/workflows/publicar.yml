@@ -32,6 +32,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # guarda as bibliotecas do Android entre builds (menos downloads)
+          cache: gradle
 
       - name: Definir versão
         run: |
@@ -49,7 +51,8 @@ jobs:
 
       - name: Compilar APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        # tenta de novo se o repositório de bibliotecas recusar por excesso de acesso
+        run: ./gradlew assembleRelease --no-daemon --stacktrace || (sleep 60 && ./gradlew assembleRelease --no-daemon --stacktrace)
 
       - name: Montar arquivos da versão
         run: |
