@@ -59,6 +59,8 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk scanner-de-livros.apk
           (cd www && zip -r -X -q ../web.zip . -x '.*')
           unzip -l web.zip | tail -1
+          # código de verificação que o app exige para aplicar a atualização
+          echo "WEB_SHA256=$(sha256sum web.zip | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
       - name: Publicar na página de Releases
         uses: softprops/action-gh-release@v2
@@ -70,6 +72,8 @@ jobs:
           body: |
             O app instalado se atualiza sozinho: basta abrir.
             Primeira instalação: baixe scanner-de-livros.apk abaixo pelo celular e instale.
+
+            web-sha256: ${{ env.WEB_SHA256 }}
           files: |
             scanner-de-livros.apk
             web.zip
