@@ -1,0 +1,8 @@
+{
+  "estavel": "1.2.6",
+  "estaveis": ["1.2.6"],
+  "minima": "1.2.6",
+  "notas": {
+    "1.2.6": "Rede neural que acha a página e detector de bordas refeito. Versão usada no livro do 6º e 7º ano."
+  }
+}
