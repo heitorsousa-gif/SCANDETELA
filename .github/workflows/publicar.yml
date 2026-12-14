@@ -61,6 +61,8 @@ jobs:
           unzip -l web.zip | tail -1
           # código de verificação que o app exige para aplicar a atualização
           echo "WEB_SHA256=$(sha256sum web.zip | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          # nota curta que aparece no menu Versões do app (assunto do commit)
+          echo "NOTAS=$(git log -1 --pretty=%s | tr -d '\r' | cut -c1-140)" >> "$GITHUB_ENV"
 
       - name: Publicar na página de Releases
         uses: softprops/action-gh-release@v2
@@ -70,9 +72,10 @@ jobs:
           name: Scanner de Livros ${{ env.VERSION }}
           make_latest: true
           body: |
-            O app instalado se atualiza sozinho: basta abrir.
+            No app: toque em Versões, na tela inicial, para usar esta versão ou voltar para a estável.
             Primeira instalação: baixe scanner-de-livros.apk abaixo pelo celular e instale.
 
+            notas: ${{ env.NOTAS }}
             web-sha256: ${{ env.WEB_SHA256 }}
           files: |
             scanner-de-livros.apk
