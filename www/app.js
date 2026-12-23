@@ -597,13 +597,14 @@ function helpView() {
       <li><b>Fotografe:</b> toque no botão grande. Cada foto é salva na hora; o número no topo mostra quantas já estão guardadas.</li>
       <li><b>Modo automático:</b> nos Ajustes, escolha "Automático" (tira a foto quando você vira a página e a imagem fica parada) ou "Por tempo" (a cada X segundos). Toque no botão grande para iniciar ou pausar.</li>
       <li><b>Livro aberto:</b> ligue "Página dupla" para fotografar as duas páginas de uma vez; o app separa esquerda e direita.</li>
-      <li><b>Contorno verde:</b> é o corte que a foto vai ter. Se ele pegar algo que não é o livro, mexa o celular até o verde ficar só na página antes de fotografar. Se o verde não aparecer, o app procura a página na própria foto.</li>
+      <li><b>Recorte depois</b> (padrão): fotografe sem esperar nada. O app acha a página em cada foto durante o tratamento; se algum corte sair errado, ajuste os cantos na revisão.</li>
+      <li><b>Recorte na foto:</b> toque no botão "Recorte" da câmera para ver o contorno verde ao vivo. Ele é o corte que a foto vai ter; mexa o celular até o verde ficar só na página antes de fotografar.</li>
       <li><b>Foco:</b> toque na imagem em cima do texto para focar ali.</li>
       <li><b>Revise:</b> em "Revisar" você vê as miniaturas já tratadas. Toque numa página para apagar, refazer, girar, mudar de posição ou <b>Ajustar corte</b> (arraste os cantos até as pontas da página, com lupa).</li>
       <li><b>PDF:</b> em "PDF" o app monta o arquivo (dividido em partes se ficar grande). Toque em "Compartilhar" e escolha <b>Drive</b>.</li>
     </ol>
     <p>Se a tela bloquear ou o app fechar, abra de novo: as fotos continuam lá e você segue de onde parou.</p>
-    <p><b>Dicas para ficar bem legível:</b> enquadre a página inteira com um pouco de mesa em volta (de preferência uma superfície escura), segure firme até o contorno verde aparecer e evite sombra do celular sobre a página. Com o livro aberto, aperte a lombada para as páginas ficarem o mais planas possível.</p>
+    <p><b>Dicas para ficar bem legível:</b> enquadre a página inteira com um pouco de mesa em volta (de preferência uma superfície escura), segure o celular parado na hora da foto e evite sombra do celular sobre a página. Com o livro aberto, aperte a lombada para as páginas ficarem o mais planas possível.</p>
     <p class="muted small">Tudo fica no seu celular. Nenhuma foto é enviada para a internet, só o PDF que você mesmo compartilhar.</p>
   </div>`;
 }
@@ -811,6 +812,7 @@ async function camView(session, params) {
     <div class="cam-chips">
       <button class="chip" id="modeChip"></button>
       <button class="chip" id="splitChip"></button>
+      <button class="chip" id="cropChip"></button>
       <button class="chip" id="torchChip" hidden>Lanterna</button>
     </div>
     <div class="cam-bottom">
@@ -852,6 +854,9 @@ async function camView(session, params) {
     $('#modeChip').textContent = st.autoMode === 'interval' ? `Por tempo: ${st.interval}s` : MODES[st.autoMode];
     $('#splitChip').textContent = st.split ? 'Página dupla: sim' : 'Página dupla: não';
     $('#splitChip').classList.toggle('on', st.split);
+    $('#cropChip').hidden = !st.crop;
+    $('#cropChip').textContent = st.cropLater ? 'Recorte: depois' : 'Recorte: na foto';
+    $('#cropChip').classList.toggle('on', !!st.cropLater);
     $('#torchChip').hidden = !camera.canTorch;
     $('#torchChip').classList.toggle('on', camera.torch);
     $('#shutter').classList.toggle('auto', st.autoMode !== 'manual');
@@ -936,7 +941,8 @@ async function camView(session, params) {
     hold();
     $('#shutter').classList.add('busy');
     // O contorno que está na tela agora é o corte que a foto vai ter.
-    const quadNow = st.crop ? liveQuad() : null;
+    const live = st.crop && !st.cropLater;
+    const quadNow = live ? liveQuad() : null;
     const flash = $('#flash');
     flash.classList.remove('go'); void flash.offsetWidth; flash.classList.add('go');
     let shot = null;
@@ -951,7 +957,8 @@ async function camView(session, params) {
       // Com contorno na tela: usa ele (refinado na foto grande). Sem contorno
       // na hora (ou foto com outro enquadramento): o app procura a página na
       // própria foto. Se achar nada, a foto sai inteira.
-      const quad = shot.sameView && quadNow ? quadNow : undefined;
+      // Recorte depois: sem contorno guardado, o tratamento procura a página.
+      const quad = live && shot.sameView && quadNow ? quadNow : undefined;
       const kind = await savePage({ raw: shot.raw, ref: shot.ref, quad, src: shot.src });
       await camera.discard(shot.path);
       if (st.sound) beep();
@@ -1094,9 +1101,11 @@ async function camView(session, params) {
       const bm = await camera.frame(480);
       if (!alive) { bm.close(); return; }
       fitOverlay();
-      const r = await proc.analyze(bm, st.crop);
+      // Recorte depois: só o movimento (para o modo automático), sem contorno.
+      const live = st.crop && !st.cropLater;
+      const r = await proc.analyze(bm, live);
       if (!alive) return;
-      if (st.crop) onQuad(r.quad); else if (shown) onQuad(null);
+      if (live) onQuad(r.quad); else if (shown) onQuad(null);
       if (r.sig) {
         let m = 0;
         for (let i = 0; i < r.sig.length; i++) m += r.sig[i];
@@ -1148,6 +1157,12 @@ async function camView(session, params) {
     toast(st.autoMode === 'manual' ? 'Modo manual: toque para fotografar' : st.autoMode === 'stable' ? 'Automático: vire a página e segure firme' : `Uma foto a cada ${st.interval} segundos`);
   };
   $('#splitChip').onclick = async () => { st.split = !st.split; await db.saveSession(session); refreshChips(); toast(st.split ? 'Página dupla: cada foto vira duas páginas' : 'Uma página por foto'); };
+  $('#cropChip').onclick = async () => {
+    st.cropLater = !st.cropLater;
+    await db.saveSession(session);
+    refreshChips();
+    toast(st.cropLater ? 'Fotografe sem esperar o contorno: o app acha a página no tratamento' : 'Contorno verde na hora da foto', 3500);
+  };
   $('#torchChip').onclick = async () => { await camera.setTorch(!camera.torch); refreshChips(); };
   $('#gear').onclick = async () => {
     stopAuto();
@@ -1214,6 +1229,7 @@ function readSettings(m) {
     sound: $('#s-sound', m).checked,
     filter: $('#s-filter', m).value,
     crop: $('#s-crop', m).checked,
+    cropLater: $('#s-later', m).checked,
     quality: $('#s-quality', m).value,
     rotate: parseInt($('#s-rot', m).value, 10) || 0,
     partMB: Math.max(5, Math.min(500, parseInt($('#s-part', m).value, 10) || 45)),
@@ -1237,6 +1253,7 @@ async function settingsSheet(session) {
     <label class="field">Filtro
       <select id="s-filter">${opt(FILTERS, st.filter)}</select></label>
     <label class="check"><input type="checkbox" id="s-crop" ${st.crop ? 'checked' : ''}> Cortar bordas e endireitar a página</label>
+    <label class="check"><input type="checkbox" id="s-later" ${st.cropLater ? 'checked' : ''}> Achar a página no tratamento (fotografa sem esperar o contorno verde)</label>
     <label class="field">Qualidade
       <select id="s-quality">${opt(QUALITY, st.quality)}</select></label>
     <label class="field">Girar todas as páginas

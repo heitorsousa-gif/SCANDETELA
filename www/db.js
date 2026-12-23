@@ -53,6 +53,7 @@ export const uid = () => Date.now().toString(36) + Math.random().toString(36).sl
 export const DEFAULT_SETTINGS = {
   filter: 'color',       // color | doc | bw | original
   crop: true,
+  cropLater: true,      // acha a página no tratamento (sem contorno na hora da foto)
   split: false,          // página dupla
   quality: 'normal',     // leve | normal | alta
   rotate: 0,
