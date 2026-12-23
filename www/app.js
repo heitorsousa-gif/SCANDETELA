@@ -343,13 +343,16 @@ function optsFor(session, page) {
     // orientação da tela; só as antigas, sem esse dado, usam o giro automático.
     autoRotate: page.quad === undefined && page.src !== 'native',
     quad: page.quad, quadManual: !!page.quadManual,
+    cleanEdges: st.cleanEdges !== false,
     masterMax: MASTER_MAX, maxSide: q.maxSide, quality: q.quality,
   };
 }
 const quadKey = (q) => (q === undefined ? '' : '|' + (q ? q.flat().map((v) => v.toFixed(4)).join(',') : 'inteira'));
 const keyFor = (session, page) => {
   const o = optsFor(session, page);
-  return [o.crop, o.filter, o.split, o.rotate, o.maxSide, o.quality].join('|') + quadKey(page.quad) + (page.quadManual ? '|m' : '');
+  // Sem '|sb' quando a limpeza da borda está ligada: as páginas já tratadas
+  // de um livro em andamento não são tratadas de novo por causa dela.
+  return [o.crop, o.filter, o.split, o.rotate, o.maxSide, o.quality].join('|') + quadKey(page.quad) + (page.quadManual ? '|m' : '') + (o.cleanEdges ? '' : '|sb');
 };
 
 async function processOne(session, page) {
@@ -358,7 +361,7 @@ async function processOne(session, page) {
   const ref = await db.getBlob('ref:' + page.id);
   const key = keyFor(session, page);
   const res = await proc.process(raw, ref || null, optsFor(session, page));
-  await db.saveProcessed(page, { parts: res.parts, thumb: res.thumb, master: res.master, key });
+  await db.saveProcessed(page, { parts: res.parts, thumb: res.thumb, master: res.master, key, autoQuad: res.autoQuad });
 }
 
 // Fila que processa em segundo plano as fotos ainda não tratadas.
@@ -1230,6 +1233,7 @@ function readSettings(m) {
     filter: $('#s-filter', m).value,
     crop: $('#s-crop', m).checked,
     cropLater: $('#s-later', m).checked,
+    cleanEdges: $('#s-edges', m).checked,
     quality: $('#s-quality', m).value,
     rotate: parseInt($('#s-rot', m).value, 10) || 0,
     partMB: Math.max(5, Math.min(500, parseInt($('#s-part', m).value, 10) || 45)),
@@ -1254,6 +1258,7 @@ async function settingsSheet(session) {
       <select id="s-filter">${opt(FILTERS, st.filter)}</select></label>
     <label class="check"><input type="checkbox" id="s-crop" ${st.crop ? 'checked' : ''}> Cortar bordas e endireitar a página</label>
     <label class="check"><input type="checkbox" id="s-later" ${st.cropLater ? 'checked' : ''}> Achar a página no tratamento (fotografa sem esperar o contorno verde)</label>
+    <label class="check"><input type="checkbox" id="s-edges" ${st.cleanEdges !== false ? 'checked' : ''}> Tirar a mesa que aparece no alto e no pé da página curva</label>
     <label class="field">Qualidade
       <select id="s-quality">${opt(QUALITY, st.quality)}</select></label>
     <label class="field">Girar todas as páginas
@@ -1556,6 +1561,8 @@ async function cropEditor(session, page) {
   if (!raw) { toast('Foto não encontrada'); return false; }
   const full = () => [[0, 0], [1, 0], [1, 1], [0, 1]];
   let quad = Array.isArray(page.quad) ? page.quad.map((p) => [...p]) : null;
+  // Recorte depois: abre no contorno que o tratamento usou, sem detectar de novo.
+  if (!quad && page.quad === undefined && Array.isArray(page.autoQuad)) quad = page.autoQuad.map((p) => [...p]);
   if (!quad && page.quad === undefined) {
     try { quad = (await withTimeout(proc.call({ type: 'detect', raw }), 20000)).quad; } catch (e) { quad = null; }
   }

@@ -50,6 +50,8 @@ Tudo roda no celular, sem internet (a internet só é usada para buscar atualiza
 - página dupla com o livro deitado ou de cabeça para baixo: outra rede pequena
   (`www/orinet.bin`, 12 mil parâmetros) olha pedaços do texto e diz o giro que falta;
   o app gira a foto, refaz o contorno e só então separa as duas páginas;
+- borda curva: a faixa de mesa ou teclado que sobra no alto e no pé da página (a folha se
+  curva perto da lombada) é achada e a página é esticada até a borda real do papel;
 - remoção de sombras e luz desigual, papel branco e texto escuro, preservando
   ilustrações coloridas; nitidez leve e compressão JPEG;
 - PDF montado com os JPEG sem recompressão, em partes.

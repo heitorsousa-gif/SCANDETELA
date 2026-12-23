@@ -81,7 +81,7 @@ self.onmessage = async (ev) => {
         g.drawImage(bmp, 0, 0, c.width, c.height);
         bmp.close();
         const src = cv.matFromImageData(g.getImageData(0, 0, c.width, c.height));
-        let q = detectQuad(src, { center: true });
+        let q = detectQuad(src, { center: true, shape: msg.shape || 0 });
         if (q) q = refineQuad(src, q);
         src.delete();
         if (q) quad = q.map(([x, y]) => [x / c.width, y / c.height]);
@@ -150,6 +150,7 @@ async function processPage({ raw, ref, opts }) {
   let parts = [];
   let cropped = false;
   let turned = 0;
+  let autoQuad = null; // contorno achado sozinho, para abrir o "Ajustar corte" nele
 
   if (hasCV) {
     const src = cv.matFromImageData(mg.getImageData(0, 0, mw, mh));
@@ -174,6 +175,7 @@ async function processPage({ raw, ref, opts }) {
       if (quad) {
         page = warpQuad(src, quad, opts.maxSide, split);
         cropped = true;
+        if (!opts.quadManual) autoQuad = quad.map(([x, y]) => [+(x / src.cols).toFixed(4), +(y / src.rows).toFixed(4)]);
       }
     }
     if (!page) page = resizeCap(src, opts.maxSide, split);
@@ -214,6 +216,7 @@ async function processPage({ raw, ref, opts }) {
         if (redone) {
           page.delete();
           page = redone;
+          autoQuad = null; // contorno da foto girada: não vale para a foto guardada
         } else if (fix) {
           const r = rotMat(page, fix);
           page.delete();
@@ -239,8 +242,16 @@ async function processPage({ raw, ref, opts }) {
       halves.push(page);
     }
 
-    // 5. Filtro e compressão.
-    for (const h of halves) {
+    // 5. Borda curva: tira a faixa de mesa ou teclado que sobra no alto e no
+    //    pé da página (a folha se curva perto da lombada). Corte manual fica
+    //    como a pessoa deixou.
+    const clean = (cropped && !opts.quadManual && opts.cleanEdges !== false) || opts.cleanAlways;
+    // 6. Filtro e compressão.
+    for (let h of halves) {
+      if (clean) {
+        const c = cleanEdges(h);
+        if (c) { h.delete(); h = c; }
+      }
       const blob = await finishPart(h, opts);
       parts.push({ blob, w: h.cols, h: h.rows });
       h.delete();
@@ -261,7 +272,7 @@ async function processPage({ raw, ref, opts }) {
   }
 
   const thumb = await makeThumb(parts.map((p) => p.blob));
-  return { parts, thumb, master, cropped, autoRot, turned };
+  return { parts, thumb, master, cropped, autoRot, turned, autoQuad };
 }
 
 function rotateCanvas(c, rot) {
@@ -377,7 +388,9 @@ function ncc(a, b) {
 // Procura a página. Sem "prior": a página precisa conter o centro da foto
 // (é para onde a pessoa aponta). Com "prior" (o contorno que estava na tela
 // na hora da foto): escolhe o candidato mais parecido com ele, ou nenhum.
-function detectQuad(rgba, { prior = null, center = true } = {}) {
+// shape: formato esperado (altura / largura do contorno, em pixels da foto)
+// aprendido nas páginas anteriores do livro; ajuda a escolher entre contornos.
+function detectQuad(rgba, { prior = null, center = true, shape = 0 } = {}) {
   sideMemo = new Map();
   self.__t0 = performance.now();
   const longS = Math.max(rgba.cols, rgba.rows);
@@ -542,6 +555,7 @@ function detectQuad(rgba, { prior = null, center = true } = {}) {
       if (iou < 0.5) continue;
       let sc = (0.35 + meanSide) * (0.6 + minSide) * (nb ? 0.85 ** nb : 1) * tiltFactor(cd.pts) * iou ** 6;
       if (pr) sc /= (0.01 + near);
+      if (shape) sc *= shapeFactor(cd.pts, shape);
       pre.push({ cd, sc, nb, minSide, iou });
       continue;
     }
@@ -935,6 +949,17 @@ function fracInside(q, r) {
 
 // Página fotografada em pé quase nunca fica muito torta: lado inclinado
 // demais (atravessando um degradê, por exemplo) perde pontos.
+// Altura / largura do contorno (lados maiores), como em warpQuad.
+function quadAspect(q) {
+  const [tl, tr, br, bl] = q;
+  return Math.max(dist(tl, bl), dist(tr, br)) / (Math.max(dist(tl, tr), dist(bl, br)) || 1);
+}
+// 1 perto do formato do livro; cai depressa quando foge mais de 5%.
+function shapeFactor(q, shape) {
+  const dev = Math.abs(Math.log(quadAspect(q) / shape));
+  return dev <= 0.05 ? 1 : Math.max(0.15, Math.exp(-(((dev - 0.05) / 0.06) ** 2)));
+}
+
 function tiltFactor(q) {
   let f = 1;
   for (let i = 0; i < 4; i++) {
@@ -1396,6 +1421,126 @@ function textTurn(mat) {
   }
   gray.delete(); ink.delete();
   return turn;
+}
+
+/* ------------------------------------------------- borda curva da página */
+// Na página já recortada, procura no alto e no pé a faixa de fundo (mais
+// escura que o papel, encostada na beirada) e a linha onde o papel começa,
+// que pode ser curva. Ajusta uma curva suave nessa linha e estica cada
+// coluna para o papel ir até a beirada. Devolve null se não há o que limpar.
+function cleanEdges(mat) {
+  const W = mat.cols, H = mat.rows;
+  if (W < 200 || H < 200) return null;
+  const gray = new cv.Mat();
+  cv.cvtColor(mat, gray, cv.COLOR_RGBA2GRAY);
+  const g = gray.data;
+  const maxd = Math.round(0.15 * H);
+  const step = Math.max(1, Math.floor(W / 160));
+  const xs = [];
+  for (let x = Math.floor(0.01 * W); x < 0.99 * W; x += step) xs.push(x);
+  const curves = [];
+  for (const top of [true, false]) {
+    const at = (x, d) => g[(top ? d : H - 1 - d) * W + x];
+    const i0 = Math.floor(0.08 * H), i1 = Math.floor(0.14 * H);
+    const bx = [], by = [];
+    let found = 0;
+    for (const x of xs) {
+      const v = [];
+      for (let d = i0; d < i1; d++) v.push(at(x, d));
+      v.sort((a, b) => a - b);
+      const paper = v[Math.floor(v.length * 0.85)];
+      const isBg = (d) => at(x, d) < paper - 45;
+      if (!isBg(0) && !isBg(1)) { bx.push(x / W); by.push(0); found++; continue; }
+      let last = -1, d = 0;
+      for (; d < maxd; d++) {
+        if (isBg(d)) last = d;
+        else if (last >= 0) {
+          let run = true;
+          for (let e = d; e < d + 6; e++) if (at(x, e) < paper - 25) { run = false; break; }
+          if (run) break;
+        }
+      }
+      if (last >= 0 && d < maxd) { bx.push(x / W); by.push(last + 1); found++; }
+    }
+    curves.push(found >= 0.6 * xs.length ? fitEdgeCurve(bx, by, W, H) : null);
+  }
+  gray.delete();
+  const [ct, cb] = curves;
+  if (!ct && !cb) return null;
+  const evalC = (c, u) => (c ? Math.max(0, Math.min(maxd, polyAt(c.c, Math.max(c.a, Math.min(c.b, u))))) : 0);
+  const tv = new Float32Array(W), bv = new Float32Array(W);
+  let mx = 0;
+  for (let x = 0; x < W; x++) { tv[x] = evalC(ct, x / W); bv[x] = evalC(cb, x / W); mx = Math.max(mx, tv[x], bv[x]); }
+  if (mx < 2) return null;
+  const mapX = new cv.Mat(H, W, cv.CV_32FC1), mapY = new cv.Mat(H, W, cv.CV_32FC1);
+  const fx = mapX.data32F, fy = mapY.data32F;
+  for (let y = 0; y < H; y++) {
+    const t = y / (H - 1), o = y * W;
+    for (let x = 0; x < W; x++) {
+      fx[o + x] = x;
+      fy[o + x] = tv[x] + t * ((H - 1 - bv[x]) - tv[x]);
+    }
+  }
+  const out = new cv.Mat();
+  cv.remap(mat, out, mapX, mapY, cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+  mapX.delete(); mapY.delete();
+  if (self.__dbg) console.log('cleanEdges', JSON.stringify({ top: Math.round(Math.max(...tv)), bottom: Math.round(Math.max(...bv)) }));
+  return out;
+}
+
+const polyAt = (c, u) => ((c[0] * u + c[1]) * u + c[2]) * u + c[3];
+
+// Curva de grau 3 resistente a pontos soltos (RANSAC). Recusa faixa reta e
+// funda, que costuma ser algo impresso na página, e não fundo.
+function fitEdgeCurve(xs, ys, W, H) {
+  const n = xs.length;
+  if (n < 8) return null;
+  const med = [...ys].sort((a, b) => a - b)[Math.floor(n / 2)];
+  if (med < 2) return null;
+  const tol = Math.max(3, 0.004 * W);
+  let seed = 12345;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  let best = null;
+  for (let it = 0; it < 120; it++) {
+    const idx = new Set();
+    while (idx.size < 4) idx.add(Math.floor(rnd() * n));
+    const c = lsq3([...idx].map((i) => xs[i]), [...idx].map((i) => ys[i]));
+    if (!c) continue;
+    let k = 0;
+    for (let i = 0; i < n; i++) if (Math.abs(polyAt(c, xs[i]) - ys[i]) < tol) k++;
+    if (!best || k > best.k) best = { k, c };
+  }
+  if (!best || best.k < 0.5 * n) return null;
+  const ix = [], iy = [];
+  for (let i = 0; i < n; i++) if (Math.abs(polyAt(best.c, xs[i]) - ys[i]) < tol) { ix.push(xs[i]); iy.push(ys[i]); }
+  const c = lsq3(ix, iy);
+  if (!c) return null;
+  const lo = Math.min(...iy), hi = Math.max(...iy);
+  if (hi - lo < 0.004 * H && lo > 0.03 * H) return null;
+  return { c, a: Math.min(...ix), b: Math.max(...ix) };
+}
+
+// Mínimos quadrados para y = c0 u^3 + c1 u^2 + c2 u + c3.
+function lsq3(us, ys) {
+  const A = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], B = [0, 0, 0, 0];
+  for (let i = 0; i < us.length; i++) {
+    const u = us[i], r = [u * u * u, u * u, u, 1];
+    for (let a = 0; a < 4; a++) { B[a] += r[a] * ys[i]; for (let b = 0; b < 4; b++) A[a][b] += r[a] * r[b]; }
+  }
+  for (let a = 0; a < 4; a++) A[a][a] += 1e-9;
+  for (let col = 0; col < 4; col++) {
+    let piv = col;
+    for (let r = col + 1; r < 4; r++) if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+    if (Math.abs(A[piv][col]) < 1e-12) return null;
+    [A[col], A[piv]] = [A[piv], A[col]]; [B[col], B[piv]] = [B[piv], B[col]];
+    for (let r = 0; r < 4; r++) {
+      if (r === col) continue;
+      const f = A[r][col] / A[col][col];
+      for (let b = col; b < 4; b++) A[r][b] -= f * A[col][b];
+      B[r] -= f * B[col];
+    }
+  }
+  return B.map((v, i) => v / A[i][i]);
 }
 
 function findGutter(mat) {

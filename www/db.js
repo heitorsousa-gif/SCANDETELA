@@ -53,7 +53,8 @@ export const uid = () => Date.now().toString(36) + Math.random().toString(36).sl
 export const DEFAULT_SETTINGS = {
   filter: 'color',       // color | doc | bw | original
   crop: true,
-  cropLater: true,      // acha a página no tratamento (sem contorno na hora da foto)
+  cropLater: true,
+  cleanEdges: true,      // tira a faixa de fundo da borda curva (alto e pé)      // acha a página no tratamento (sem contorno na hora da foto)
   split: false,          // página dupla
   quality: 'normal',     // leve | normal | alta
   rotate: 0,
@@ -170,7 +171,7 @@ export async function updatePage(page) {
   await done(t);
 }
 
-export async function saveProcessed(page, { parts, thumb, master, key }) {
+export async function saveProcessed(page, { parts, thumb, master, key, autoQuad }) {
   const t = await tx(['pages', 'blobs'], 'readwrite');
   const pages = t.objectStore('pages');
   const current = await reqP(pages.get(page.id));
@@ -183,6 +184,7 @@ export async function saveProcessed(page, { parts, thumb, master, key }) {
   parts.forEach((p, i) => bs.put(p.blob, 'p' + i + ':' + page.id));
   current.parts = parts.map((p) => ({ w: p.w, h: p.h, size: p.blob.size }));
   current.procKey = key;
+  if (autoQuad) current.autoQuad = autoQuad; else delete current.autoQuad;
   pages.put(current);
   await done(t).catch(() => {});
   Object.assign(page, current);
