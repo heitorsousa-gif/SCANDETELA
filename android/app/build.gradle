@@ -27,23 +27,29 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // Chave fixa: toda versão nova é assinada com a mesma chave e instala
-    // por cima da anterior SEM apagar as fotos salvas no app.
+    // Toda versão publicada é assinada com a mesma chave e instala por cima da
+    // anterior SEM apagar as fotos salvas no app. A chave fica no segredo
+    // CHAVE_SCANNER do GitHub Actions, nunca no repositório. Sem ela (build no
+    // computador), o APK sai com a chave de teste do Android.
+    def chave = System.getenv("SCANNER_CHAVE_ARQUIVO")
     signingConfigs {
         fixa {
-            storeFile file("scanner-livros.keystore")
-            storePassword "scanner-livros"
-            keyAlias "scanner"
-            keyPassword "scanner-livros"
+            if (chave) {
+                storeFile file(chave)
+                storeType "pkcs12"
+                storePassword System.getenv("SCANNER_CHAVE_SENHA")
+                keyAlias "scanner"
+                keyPassword System.getenv("SCANNER_CHAVE_SENHA")
+            }
         }
     }
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.fixa
+            signingConfig chave ? signingConfigs.fixa : signingConfigs.debug
         }
         debug {
-            signingConfig signingConfigs.fixa
+            signingConfig chave ? signingConfigs.fixa : signingConfigs.debug
         }
     }
 }

@@ -2,3 +2,8 @@ node_modules/
 www/version.json
 *.apk
 web.zip
+
+# chaves de assinatura
+*.keystore
+*.jks
+*.p12

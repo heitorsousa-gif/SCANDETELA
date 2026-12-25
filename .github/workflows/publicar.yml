@@ -35,6 +35,12 @@ jobs:
           # guarda as bibliotecas do Android entre builds (menos downloads)
           cache: gradle
 
+      # Primeiro passo de propósito: sem a chave, nada é publicado
+      - name: Abrir a chave de assinatura
+        env:
+          CHAVE: ${{ secrets.CHAVE_SCANNER }}
+        run: bash .github/abrir-chave.sh
+
       - name: Definir versão
         run: |
           N=$(tr -dc '0-9' < native-level)
@@ -53,6 +59,10 @@ jobs:
         working-directory: android
         # tenta de novo se o repositório de bibliotecas recusar por excesso de acesso
         run: ./gradlew assembleRelease --no-daemon --stacktrace || (sleep 60 && ./gradlew assembleRelease --no-daemon --stacktrace)
+
+      - name: Apagar a chave
+        if: always()
+        run: rm -f "$RUNNER_TEMP/scanner.p12"
 
       - name: Montar arquivos da versão
         run: |

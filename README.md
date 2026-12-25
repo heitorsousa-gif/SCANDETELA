@@ -86,7 +86,17 @@ atualização sozinhos.
 
 ### Assinatura do APK
 
-A chave `android/app/scanner-livros.keystore` está no repositório para que toda versão
-saia assinada igual e instale por cima da anterior. Como o repositório é público, qualquer
-pessoa pode ver essa chave; serve para uso pessoal. Para algo mais restrito, guarde a chave
-nos segredos do GitHub Actions e remova do repositório.
+Toda versão sai assinada com a mesma chave, para instalar por cima da anterior. A chave fica no
+segredo `CHAVE_SCANNER` do GitHub (Settings > Secrets and variables > Actions), nunca no
+repositório. Guarde uma cópia no seu gerenciador de senhas: sem ela não dá para atualizar o app
+de quem já instalou.
+
+Para criar uma chave, rode isto no [Cloud Shell](https://shell.cloud.google.com) e copie a linha
+inteira que aparecer (começa com letras e números, tem um `:` no meio):
+
+```bash
+S=$(openssl rand -hex 24); cd "$(mktemp -d)" && openssl req -x509 -newkey rsa:4096 -nodes -days 10950 -subj "/CN=Scanner de Livros" -keyout k -out c 2>/dev/null && openssl pkcs12 -export -name scanner -inkey k -in c -out p -passout pass:$S && echo "$S:$(base64 -w0 p)"; rm -f k c p
+```
+
+A chave usada até dezembro de 2026 ficou exposta no histórico e foi aposentada. Quem instalou o
+app antes disso precisa exportar os PDFs, desinstalar e instalar de novo.
